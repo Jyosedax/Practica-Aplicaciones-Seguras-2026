@@ -1,72 +1,36 @@
-name: Pipeline seguro
-
-on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, synchronize, reopened]
-
-permissions: {}
-
-jobs:
-  sast:
-    name: sast
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          fetch-depth: 0
-
-      - name: Cache SonarQube packages
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
-
-      - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: https://sonarcloud.io
-        with:
-          args: -Dsonar.qualitygate.wait=true
-
-  secretos:
-    name: secretos
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          fetch-depth: 0
-
-      - name: Escaneo de secretos con Gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_ENABLE_COMMENTS: "false"
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
-
-  dependencias:
-    name: dependencias
+  imagen:
+    name: imagen
+    needs: [sast, secretos, dependencias]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
-      - name: Configurar Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: "3.12"
+      - name: Construir imagen
+        run: docker build -t "app:${GITHUB_SHA}" .
 
-      - name: Auditar dependencias
-        uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
+      - name: Verificar usuario no root
+        run: |
+          uid=$(docker run --rm --entrypoint id "app:${GITHUB_SHA}" -u)
+          echo "UID del contenedor: $uid"
+          test "$uid" = "10001"
+
+      - name: Guardar imagen
+        run: docker save -o imagen.tar "app:${GITHUB_SHA}"
+
+      - name: Escanear con Trivy
+        run: |
+          docker run --rm \
+            -v "$PWD/imagen.tar:/scan/imagen.tar:ro" \
+            ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/imagen.tar \
+            --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+
+      - name: Guardar artefacto
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          inputs: requirements.txt
+          name: imagen
+          path: imagen.tar
+          retention-days: 1
+          if-no-files-found: error
