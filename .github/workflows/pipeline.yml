@@ -27,7 +27,7 @@ jobs:
 
       - name: Instalar dependencias verificadas
         run: |
-          python -m pip install --require-hashes \
+          python -m pip install --require-hashes --only-binary :all: \
             -r requirements.txt \
             -r requirements-ci.txt
 
