@@ -1,4 +1,3 @@
-
 import logging
 import secrets
 import sqlite3
@@ -81,7 +80,7 @@ class LoginPrueba(BaseModel):
 @app.post("/login", summary="Prueba académica de registro de autenticación fallida")
 def login(datos: LoginPrueba):
     # Laboratorio: no hay cuentas reales ni se concede acceso.
-    log.warning("login_fallido usuario=%r ruta=/login", datos.usuario)
+    log.warning("login_fallido ruta=/login estado=401")
     raise HTTPException(status_code=401, detail="Credenciales inválidas")
 
 
