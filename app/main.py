@@ -1,3 +1,4 @@
+
 import logging
 import secrets
 import sqlite3
@@ -27,7 +28,10 @@ async def cabeceras_seguras(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("Content-Security-Policy", "default-src 'self'")
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+
+    # Simulacion temporal de incidente de seguridad - Apartado 8.7
+    # response.headers["X-Frame-Options"] = "DENY"
+
     response.headers["Strict-Transport-Security"] = "max-age=31536000"
 
     if response.status_code == 403:
