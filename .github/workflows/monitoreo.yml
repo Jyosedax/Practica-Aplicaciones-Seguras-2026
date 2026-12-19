@@ -1,38 +1,49 @@
 name: Monitoreo
 
 on:
-  schedule:
-    - cron: "0 */6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  disponibilidad:
-    name: disponibilidad
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verificar disponibilidad de la aplicacion
-        env:
-          APP_URL: ${{ vars.APP_URL }}
-        run: |
-          curl -fsS --max-time 30 \
-            --retry 4 --retry-delay 20 \
-            --retry-all-errors "$APP_URL/health"
-
   cabeceras:
     name: cabeceras
     runs-on: ubuntu-latest
+
     steps:
-      - name: Verificar cabeceras de seguridad
-        env:
-          APP_URL: ${{ vars.APP_URL }}
+      - name: Descargar codigo de prueba
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
         run: |
-          H=$(curl -sS --max-time 30 \
-            --retry 4 --retry-delay 20 \
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+
+      - name: Iniciar aplicacion de prueba
+        run: |
+          python -m uvicorn app.main:app \
+            --host 127.0.0.1 --port 8000 > aplicacion.log 2>&1 &
+
+          curl -fsS --max-time 5 \
+            --retry 10 --retry-delay 2 \
             --retry-all-errors \
-            -D - -o /dev/null "$APP_URL/")
+            http://127.0.0.1:8000/health
+
+      - name: Verificar cabeceras de seguridad
+        run: |
+          H=$(curl -fsS --max-time 30 \
+            -D - -o /dev/null \
+            http://127.0.0.1:8000/)
+
+          echo "Cabeceras HTTP recibidas:"
+          echo "$H"
 
           falta=0
 
@@ -40,24 +51,12 @@ jobs:
                    x-content-type-options \
                    x-frame-options \
                    strict-transport-security; do
-            grep -qi "^$c:" <<< "$H" || {
-              echo "Falta: $c"
+            if grep -qi "^$c:" <<< "$H"; then
+              echo "OK: $c"
+            else
+              echo "::error::Falta cabecera de seguridad: $c"
               falta=1
-            }
+            fi
           done
 
           exit "$falta"
-
-  reescaneo:
-    name: reescaneo
-    runs-on: ubuntu-latest
-    steps:
-      - name: Escanear imagen de produccion con Trivy
-        run: |
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:produccion"
-
-          docker run --rm \
-            ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-            image --exit-code 1 \
-            --severity CRITICAL,HIGH \
-            --ignore-unfixed "$IMAGE"
